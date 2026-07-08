@@ -121,16 +121,40 @@ curl https://你的站/v1/models -H "Authorization: Bearer $KEY"
 | Codex 报错但代理无请求 | Codex→代理 | Codex 没指向本地代理 | config base_url=127.0.0.1:端口 |
 | 首次 npx 卡住 | 本地 | 下载依赖 | 等待或换镜像；预先 `npm i -g @codeproxy/cli` |
 
-## Windows bat 启动器（可选，Windows 专属）
+## Windows 交互式启动器（可选，Windows 专属）
 
-工作区 `start-codex-proxy.bat`：拉取可用模型→编号选择→启动代理。
+两件套：`start-codex-proxy.bat`（薄启动壳，CRLF）+ `codex-proxy.ps1`（主逻辑）。
+双击 bat 即进入交互菜单：首次问中转站地址（存 `.codex-proxy.conf`，非敏感）、
+密钥隐藏输入走环境变量不落盘、连通性预校验、并发探测所有模型→编号选择→启动代理。
 macOS/Linux 用户不需要它，直接用第三步的命令即可（可自行包成 shell 脚本）。
 
-脚本里的 `BASE_URL` 占位符 `YOUR_RELAY_HOST` 需改成你的中转站地址，key 走环境变量：
+### 并发工具探针与状态分类（脚本核心，也是选模型的关键）
+
+拉到 `/v1/models` 后，脚本并发（默认 6）逐个给每个模型发带 **function 工具**的
+探针请求（每模型 N 轮），按结果分类，帮你一眼选出 Codex 真能用的模型：
+
+| 状态 | 含义 | 能否给 Codex 用 |
+|---|---|---|
+| `OK` | 全轮成功、接受工具 | ✅ 推荐（脚本自动选最快的 OK）|
+| `NoTool` | 返回 **400 / 工具被拒**（如某些 Anthropic 路由模型） | ❌ Codex 需要工具，必失败 |
+| `Busy` | 429 限流 | ⏳ 临时，稍后重试 |
+| `PART` | 时好时坏 | ⚠️ 不稳，能避则避 |
+| `FAIL` | 500 / 超时 / 连不上 | ❌ |
+
+**探针要克制**：别在探针里塞 `strict=true`、`additionalProperties=false`、
+`tool_choice=required` 等激进字段——很多中转站网关不认，会对**所有**模型直接
+500，把探针废掉。只发一个最朴素的 function 工具就够区分 OK/NoTool。
+
+**探针的局限（务必知道）**：探针打的是中转站 `/v1/chat/completions`，而 Codex 实际
+走本地代理翻译后的 Responses `custom` 工具。所以 `OK` 是**强信号但非 100% 保证**。
+经验：OpenAI 端点（这类站常标 `[官]`）的模型工具兼容性最好，优先选。
+
+首次运行会**交互式询问中转站地址**（存进 `.codex-proxy.conf`，可后续菜单里改），
+无需手动改脚本占位符。密钥走环境变量，脚本会在缺失时当场隐藏输入（不落盘）：
 
 ```powershell
-setx RELAY_API_KEY "你的密钥"   # 一次性，设完重开终端
-& "$env:USERPROFILE\Desktop\你的脚本.bat"
+setx RELAY_API_KEY "你的密钥"   # 可选，持久化；设完重开终端
+& "$env:USERPROFILE\Desktop\start-codex-proxy.bat"
 ```
 
 ### Windows bat 六大血泪坑（写脚本时必看）
